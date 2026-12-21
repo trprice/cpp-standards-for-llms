@@ -23,3 +23,7 @@ machine, for Claude Code. It started as Kestrel's.
   there is committed to each repository; `cpp-init` does that.
 - **Needs** Linux (Bash 4.4 or newer and GNU tools), git, CMake, Python 3, clang-tidy and clang-format (with
   `git-clang-format`).
+
+## License
+
+MIT; see [LICENSE](LICENSE).
