@@ -294,15 +294,34 @@ PY
 }
 
 extensions=cpp,cc,cxx,hpp,hh,hxx,h
+# Removes files whose diff is only a permission change, which is what a Windows
+# drive mounted in WSL produces: a header, "old mode", "new mode" and nothing
+# else. Everything else is kept.
+drop_mode_only() {
+    awk 'function flush() { if (held != "" && !(o && n)) printf "%s", held; held = "" }
+         /^diff --git / { flush(); held = $0 "\n"; o = n = 0; next }
+         held == "" { print; next }
+         /^old mode [0-7]+$/ && !o { o = 1; held = held $0 "\n"; next }
+         /^new mode [0-7]+$/ && !n { n = 1; held = held $0 "\n"; next }
+         { printf "%s", held; held = ""; print }
+         END { flush() }'
+}
 run_format() {
     if [[ $from == "$empty_tree" ]]; then  # git clang-format needs a commit
         git ls-files -z -- "${cpp_globs[@]}" | xargs -0 -r clang-format --dry-run -Werror
         return
     fi
-    local out
-    # It exits 1 when there is something to change.
-    out=$(git clang-format --diff --extensions "$extensions" "$from" 2>&1) || true
+    local out rc=0
+    # It exits 1 when there is something to change. Colour would hide the lines
+    # drop_mode_only looks for.
+    out=$(git -c color.ui=never -c color.diff=never \
+        clang-format --diff --extensions "$extensions" "$from" 2>&1) || rc=$?
     echo "$out"
+    # run_format is called from "if", so set -e does not stop it on a failure.
+    (( rc <= 1 )) || { echo "git clang-format failed (exit $rc)"; return 1; }
+    # An external diff tool that prints nothing must not look like a clean diff.
+    (( rc == 0 )) || [[ -n $out ]] || { echo "git clang-format reported changes but showed none"; return 1; }
+    out=$(drop_mode_only <<<"$out") || { echo "could not filter the format diff"; return 1; }
     [[ -z $out || $out == "no modified files to format" || $out == "clang-format did not modify any files" ]]
 }
 
