@@ -1,26 +1,9 @@
-# clang-tidy checks. Run over the whole tree with the compile
-# database the build writes (CMAKE_EXPORT_COMPILE_COMMANDS is on):
+# The families of checks that find bugs, minus those that are mostly noise
+# or style: bugprone-unchecked-optional-access, for example, cannot see a
+# guard made earlier. Add a reason here when you turn off another.
 #
-#   run-clang-tidy -p build -quiet '/(src|app|tests)/'
-#
-# or one file: clang-tidy -p build src/main.cpp
-#
-# The families that find bugs are on, minus checks that were all noise
-# in Kestrel, where this started (clang-tidy 21). Left off on purpose:
-# - bugprone-unchecked-optional-access: cannot see guards made through a
-#   container or an earlier check (every finding was such a guard).
-# - bugprone-easily-swappable-parameters: most functions take two strings.
-# - misc-const-correctness, modernize-use-nodiscard: style only, and many.
-# - cppcoreguidelines-special-member-functions: interfaces are made
-#   non-copyable in their base classes, which it does not follow.
-# - cppcoreguidelines-avoid-magic-numbers, -pro-bounds-*, -avoid-c-arrays,
-#   -pro-type-vararg, -owning-memory, -avoid-do-while, -macro-usage,
-#   -avoid-const-or-ref-data-members, -non-private-member-variables-in-classes,
-#   -pro-type-reinterpret-cast (OpenSSL takes unsigned char*): style.
-# - performance-enum-size: the enums are not stored in bulk.
-# - concurrency-mt-unsafe: flags getenv, read once at startup.
-# - misc-include-cleaner, misc-use-anonymous-namespace, misc-no-recursion,
-#   misc-non-private-member-variables-in-classes: style.
+# On changed lines: the cpp-verify skill, which sets its own header filter.
+# On one file: clang-tidy -p build src/main.cpp
 Checks: >
   -*,
   bugprone-*,
@@ -50,6 +33,6 @@ Checks: >
   -misc-use-anonymous-namespace,
   -misc-no-recursion,
   -misc-non-private-member-variables-in-classes
-# The project's own headers. Narrow it if dependencies are noisy.
-HeaderFilterRegex: '/(include|src|app|tests)/'
+# The project's own headers, not the system's or its dependencies'.
+HeaderFilterRegex: '.*/PROJECT/(include|src|app|tests)/.*'
 FormatStyle: file

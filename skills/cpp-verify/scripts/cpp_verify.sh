@@ -26,7 +26,7 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         -b|--base|-t|--tree|-j|--jobs) [[ $# -ge 2 ]] || die "$1 needs a value" ;;&
         -b|--base) base=$2; shift 2 ;;
-        -t|--tree) only+=("${2%/}"); partial=1; shift 2 ;;
+        -t|--tree) only+=("$2"); partial=1; shift 2 ;;
         -j|--jobs) jobs=$2; shift 2 ;;
         --no-tidy) tidy=0; partial=1; shift ;;
         --no-build) build=0; partial=1; shift ;;
@@ -40,7 +40,7 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a git repositor
 cd "$root"
 
 # --- settings: key = value lines, read as text and never executed
-trees_setting="build build-asan:address build-tsan:thread"
+trees_setting="build build-asan:address,undefined build-tsan:thread"
 serial_tests="" serial_env=""
 if [[ -f .cpp-standards.conf ]]; then
     while IFS= read -r row || [[ -n $row ]]; do
@@ -58,16 +58,21 @@ if [[ -f .cpp-standards.conf ]]; then
 fi
 [[ -z $serial_env || $serial_env =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "bad serial_tests_env: $serial_env"
 
+# "./build-asan/" and "build-asan" are the same tree.
+tree_name() { realpath -m -s --relative-to=. -- "$1"; }
 declare -A sanitizer=()
 configured=()
 read -ra specs <<<"$trees_setting"
 for spec in "${specs[@]}"; do
-    dir=${spec%%:*}
+    dir=$(tree_name "${spec%%:*}")
     configured+=("$dir")
     [[ $spec == *:* ]] && sanitizer[$dir]=${spec#*:}
 done
 dirs=("${configured[@]}")
-(( ${#only[@]} )) && dirs=("${only[@]}")
+if (( ${#only[@]} )); then
+    dirs=()
+    for d in "${only[@]}"; do dirs+=("$(tree_name "$d")"); done
+fi
 (( ${#dirs[@]} )) || die "no build trees set"
 
 missing=()
@@ -79,8 +84,10 @@ for d in "${dirs[@]}"; do
     [[ -n $want ]] || continue
     [[ -f $d/compile_commands.json ]] ||
         die "$d has no compile_commands.json (set CMAKE_EXPORT_COMPILE_COMMANDS)"
-    grep -qE -- "-fsanitize=[a-z,]*$want" "$d/compile_commands.json" ||
-        die "$d is not built with -fsanitize=$want"
+    has=,$(grep -oE -- '-fsanitize=[a-z,]+' "$d/compile_commands.json" | sort -u | cut -d= -f2 | paste -sd, || true),
+    for one in ${want//,/ }; do
+        [[ $has == *",$one,"* ]] || die "$d is not built with -fsanitize=$one"
+    done
 done
 
 # --- what changed
@@ -99,24 +106,33 @@ if (( tidy )); then
         sed 's/^/  /' <<<"$untracked" >&2
         die "git doesn't know the files above, so clang-tidy and clang-format would miss them: run 'git add -N' on them"
     fi
-    for tool in clang-tidy clang-format git-clang-format python3; do
+    for tool in clang-tidy clang-format python3; do
         command -v "$tool" >/dev/null || die "$tool is not installed (or pass --no-tidy)"
     done
-    tidy_dir=${dirs[0]}
+    git clang-format -h >/dev/null 2>&1 || die "git clang-format is not installed (or pass --no-tidy)"
+    tidy_dir=${dirs[0]}  # a tree without a sanitizer if there is one
+    for d in "${dirs[@]}"; do
+        [[ -z ${sanitizer[$d]:-} ]] && { tidy_dir=$d; break; }
+    done
     [[ -f $tidy_dir/compile_commands.json ]] ||
         die "$tidy_dir has no compile_commands.json (set CMAKE_EXPORT_COMPILE_COMMANDS)"
 fi
 
 if [[ -z $jobs ]]; then
     jobs=$(nproc 2>/dev/null || echo 4)
-    if [[ -r /proc/meminfo ]]; then
-        fit=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1500000 ))
+    avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || true)
+    if [[ -n $avail ]]; then
+        fit=$(( avail / 1500000 ))
         (( fit < 1 )) && fit=1
         (( jobs > fit )) && jobs=$fit
     fi
 fi
 per_tree=$(( jobs / ${#dirs[@]} ))
 (( per_tree < 1 )) && per_tree=1
+
+# Fuller reports, unless the caller has set its own options.
+export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
+export TSAN_OPTIONS=${TSAN_OPTIONS:-second_deadlock_stack=1}
 
 logs=$(mktemp -d "${TMPDIR:-/tmp}/cpp-verify.XXXXXX")
 failed=()
@@ -140,9 +156,13 @@ in_parallel() {
 build_tree() { cmake --build "$1" -j "$per_tree"; }
 # A tree with no tests is a failure, not a pass.
 run_tests() {
-    local skip=()
-    [[ -n $serial_tests ]] && skip=(-E "$serial_tests")
-    ctest --test-dir "$1" -j "$per_tree" --no-tests=error --output-on-failure "${skip[@]}"
+    local args=(--no-tests=error)
+    if [[ -n $serial_tests ]]; then
+        # Here "none left" is fine if there are tests: they all run one at a time.
+        ctest --test-dir "$1" -N | grep -qE '^Total Tests: [1-9]' || { echo "no tests"; return 1; }
+        args=(-E "$serial_tests")
+    fi
+    ctest --test-dir "$1" -j "$per_tree" --output-on-failure "${args[@]}"
 }
 
 if (( build )); then
@@ -178,6 +198,7 @@ run_tidy() {
                       n = (r[2] == "") ? 1 : r[2] + 0
                       for (i = 0; i < n; i++) print path "\t" start + i }' >"$logs/lines"
     git diff --name-only -z --diff-filter=ACMR "$from" -- "${cpp_globs[@]}" >"$logs/changed"
+    git ls-files -z -- "${cpp_globs[@]}" >"$logs/tracked"
     python3 -I - "$root" "$tidy_dir" "$logs" "$jobs" <<'PY'
 import json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -189,7 +210,9 @@ rel = lambda p: os.path.relpath(real(p), real(root))
 units = set()
 for c in json.load(open(os.path.join(tree, "compile_commands.json"))):
     units.add(rel(os.path.join(c["directory"], c["file"])))
-changed = [os.fsdecode(p) for p in open(f"{logs}/changed", "rb").read().split(b"\0") if p]
+names = lambda f: [os.fsdecode(p) for p in open(f"{logs}/{f}", "rb").read().split(b"\0") if p]
+changed = names("changed")
+tracked = {f for f in names("tracked") if os.path.isfile(f)}
 if not changed:
     print("no C++ changed"); sys.exit(0)
 lines = set()
@@ -203,19 +226,44 @@ for f in changed:
     if f.endswith(sources):
         if f in units: todo.add(f)
         else: problems.append(f"{f} is not built by {tree}, so it was not checked")
-own = [u for u in sorted(units) if not u.startswith("..") and os.path.isfile(u)]
-for f in changed:
-    if f.endswith(sources): continue
-    pat = re.compile(r'^\s*#\s*include\s*["<](?:[^">]*/)?' + re.escape(os.path.basename(f)) + '[">]', re.M)
-    users = [u for u in own if pat.search(open(u, errors="replace").read())]
+
+# Who includes each header, from the repository's own files only (not from
+# dependencies fetched into a build tree).
+headers = [f for f in changed if not f.endswith(sources)]
+included_by = {}
+if headers:
+    by_name = {}
+    for f in tracked: by_name.setdefault(os.path.basename(f), []).append(f)
+    inc = re.compile(r'^\s*#\s*include\s*(["<])([^">]+)[">]', re.M)
+    for f in sorted(tracked):
+        for quote, path in inc.findall(open(f, errors="replace").read()):
+            beside = os.path.normpath(os.path.join(os.path.dirname(f), path))
+            if quote == '"' and beside in tracked:
+                targets = [beside]
+            else:
+                tail = re.sub(r"^(\.\.?/)+", "", os.path.normpath(path))
+                targets = [t for t in by_name.get(os.path.basename(path), ())
+                           if t == tail or t.endswith("/" + tail)]
+            for t in targets: included_by.setdefault(t, set()).add(f)
+for h in headers:
+    # Sources that reach the header, those that include it most directly first.
+    users, reached, level = [], {h}, [h]
+    while level:
+        level = sorted({u for f in level for u in included_by.get(f, ())} - reached)
+        reached.update(level)
+        users += [u for u in level if u in units and u.endswith(sources)]
     if not users:
-        problems.append(f"no source includes {f} directly, so it was not checked")
+        problems.append(f"no source built by {tree} includes {h}, so it was not checked")
     if len(users) > PER_HEADER:
-        print(f"note: {f} is included by {len(users)} sources; checked {PER_HEADER}")
+        print(f"note: {h} is included by {len(users)} sources; checked {PER_HEADER}")
     todo.update(users[:PER_HEADER])
 
+# Show headers under the repository's own top folders, not its build trees.
+tops = {f.split("/", 1)[0] for f in tracked if "/" in f}
+header_filter = f"^{re.escape(real(root))}/(" + "|".join([re.escape(t) + "/" for t in sorted(tops)] + ["[^/]*$"]) + ")"
+
 def tidy(f):
-    p = subprocess.run(["clang-tidy", "-p", tree, "-quiet", f"--header-filter=^{re.escape(real(root))}/", f],
+    p = subprocess.run(["clang-tidy", "-p", tree, "-quiet", f"--header-filter={header_filter}", f],
                        capture_output=True, text=True, errors="replace")
     return f, p.returncode, p.stdout + p.stderr
 diag = re.compile(r"^(.*?):(\d+):\d+: (warning|error): ")
@@ -228,9 +276,11 @@ with ThreadPoolExecutor(jobs) as pool:
             m = diag.match(text)
             if not m: continue
             found += 1
-            if text in seen: continue
-            seen.add(text)
-            if (rel(m[1]), int(m[2])) in lines: failing.append(text)
+            where = rel(m[1])
+            key = (where, text[m.end(1):])  # one path can be spelled several ways
+            if key in seen: continue
+            seen.add(key)
+            if (where, int(m[2])) in lines: failing.append(where + key[1])
             else:
                 ignored += 1
                 outside += m[3] == "error"
@@ -243,6 +293,7 @@ sys.exit(1 if failing or problems else 0)
 PY
 }
 
+extensions=cpp,cc,cxx,hpp,hh,hxx,h
 run_format() {
     if [[ $from == "$empty_tree" ]]; then  # git clang-format needs a commit
         git ls-files -z -- "${cpp_globs[@]}" | xargs -0 -r clang-format --dry-run -Werror
@@ -250,7 +301,7 @@ run_format() {
     fi
     local out
     # It exits 1 when there is something to change.
-    out=$(git clang-format --diff --extensions cpp,cc,cxx,hpp,hh,hxx,h "$from" 2>&1) || true
+    out=$(git clang-format --diff --extensions "$extensions" "$from" 2>&1) || true
     echo "$out"
     [[ -z $out || $out == "no modified files to format" || $out == "clang-format did not modify any files" ]]
 }
@@ -263,7 +314,14 @@ if (( tidy )); then
         bad clang-tidy "$logs/tidy.log"
         sed -n '/^SUMMARY /,$p' "$logs/tidy.log" | sed 's/^SUMMARY /        /'
     fi
-    if run_format >"$logs/format.log" 2>&1; then ok clang-format; else bad clang-format "$logs/format.log"; fi
+    if run_format >"$logs/format.log" 2>&1; then ok clang-format; else
+        bad clang-format "$logs/format.log"
+        if [[ $from == "$empty_tree" ]]; then
+            echo "        to fix: git ls-files -z -- ${cpp_globs[*]@Q} | xargs -0 clang-format -i"
+        else
+            echo "        to fix: git clang-format -f --extensions $extensions $from"
+        fi
+    fi
 fi
 
 for d in "${dirs[@]}"; do

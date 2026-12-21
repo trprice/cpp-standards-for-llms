@@ -3,6 +3,7 @@
 # for every project on this machine. Safe to run again. Never replaces
 # something that is already there and isn't its own link.
 set -euo pipefail
+shopt -s nullglob
 repo=$(cd "$(dirname "$0")" && pwd)
 dest=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 status=0

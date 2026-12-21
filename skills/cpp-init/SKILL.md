@@ -8,8 +8,8 @@ description: Set up the C++ standards in a repository, new or existing - an
 
 # Set up a C++ repository
 
-The templates are in `~/.claude/skills/cpp-init/templates/`. **Never
-overwrite a file that exists:** read it, add only what is missing, and say
+The templates are in `templates/`, beside this file. **Never overwrite a
+file that exists:** read it, add only what is missing, and say
 what differs.
 
 | Template | Goes to |
@@ -17,7 +17,7 @@ what differs.
 | `AGENTS.md` | `AGENTS.md`: fill in every `<...>`, and delete what doesn't apply |
 | `CLAUDE.md` | `CLAUDE.md` |
 | `clang-format` | `.clang-format` |
-| `clang-tidy` | `.clang-tidy` |
+| `clang-tidy` | `.clang-tidy`: replace `PROJECT` with the repository's folder name |
 | `cpp-standards.conf` | `.cpp-standards.conf` |
 | `Sanitizers.cmake` | `cmake/Sanitizers.cmake`; include it in the top `CMakeLists.txt` after `project()` and before any target or `FetchContent` |
 
@@ -25,10 +25,10 @@ what differs.
    format settings, CI. Keep its conventions; an existing `.clang-format`
    stays as it is.
 2. Add the files. Don't reformat existing code.
-3. Add `build*/` to `.gitignore`.
+3. Add `/build/` and `/build-*/` to `.gitignore`.
 4. Configure the three trees (see `cpp-verify`) and run `cpp-verify`. It
    needs at least one test.
 5. If the repository has CI, or the user wants it, add jobs for the normal
-   and sanitizer builds and the format check. CI can't see `~/.claude`, so
+   and sanitizer builds, clang-tidy and the format check. CI can't see `~/.claude`, so
    whatever it runs must be committed to the repository.
 6. Report what was added, what was left alone and what still fails.

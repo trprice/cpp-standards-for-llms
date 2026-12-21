@@ -33,8 +33,8 @@ runs 1–4; the `cpp-review-cycle` skill runs 5.
 4. clang-format on changed lines.
 5. A review by a different model that starts with no context. Fix what it
    finds and have it review again, until it reports nothing important.
-   Asking for a C++ change is a standing request for this review; no
-   further go-ahead is needed.
+   It covers every change: code, config, scripts and docs. Asking for a
+   change is a standing request for it; no further go-ahead is needed.
 
 Checks 3 and 4 look only at changed lines. Don't reformat or clean up code
 the change doesn't touch.

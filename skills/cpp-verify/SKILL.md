@@ -13,10 +13,10 @@ A change is done only when every check passes. Report each result plainly;
 if one failed or was skipped, say which and show the failing output.
 
 ```sh
-V=~/.claude/skills/cpp-verify/scripts/cpp_verify.sh
-$V                  # uncommitted changes, every tree
-$V -b HEAD~1        # the last commit
-$V -t build         # one tree, for a quick loop (not a full check)
+V="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/skills/cpp-verify/scripts/cpp_verify.sh
+"$V"                  # uncommitted changes, every tree
+"$V" -b HEAD~1        # the last commit
+"$V" -t build         # one tree, for a quick loop (not a full check)
 ```
 
 Run it from anywhere in the repository. It builds the trees at once, runs
@@ -36,7 +36,8 @@ logs it names when a step fails.
 - **TSan in a container:** "incompatible memory layout" means the kernel's
   address randomization is too high for it, not a fault in the code. On the
   host (or CI runner), run `sudo sysctl -w vm.mmap_rnd_bits=28`.
-- **Formatting:** if that check fails, run `git clang-format -f <base>`.
+- **Formatting:** if that check fails, run the command it prints, which
+  touches only the C++ lines that changed.
 - **clang-tidy:** only diagnostics on changed lines count. Leave the rest.
 
 While iterating, build one tree and run only the affected tests, then finish

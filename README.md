@@ -21,5 +21,5 @@ machine, for Claude Code. It started as Kestrel's.
   personal skill replaces a project's skill of the same name.
 - **CI and other machines** don't see `~/.claude`. What must be enforced
   there is committed to each repository; `cpp-init` does that.
-- **Needs** git, CMake, Python 3, clang-tidy and clang-format (with
+- **Needs** Linux (Bash 4.4 or newer and GNU tools), git, CMake, Python 3, clang-tidy and clang-format (with
   `git-clang-format`).

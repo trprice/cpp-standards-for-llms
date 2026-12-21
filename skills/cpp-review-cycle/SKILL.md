@@ -21,7 +21,9 @@ for names a model, use that one.
    what they catch.
 2. **Start the reviewer.** Give it only:
    - the `git diff` command for the change (`git diff HEAD` for uncommitted
-     work, `git diff <base>..HEAD` for commits), and the new files
+     work, `git diff <base>..HEAD` for commits; before the first commit,
+     `git add -N .` and `git diff $(git hash-object -t tree /dev/null)`),
+     and the new files
      `git status --short` lists;
    - one or two lines on what the change is for.
 
@@ -30,7 +32,8 @@ for names a model, use that one.
 3. **Check each finding against the code.** Fix the real ones, with a test
    where a test could have caught it. Note each rejected finding and why.
 4. **Re-review.** Send the same reviewer what was fixed, where, and what was
-   rejected and why. If the fixes were large (new functions, a changed
+   rejected and why. If it can't be messaged, start a new reviewer with the
+   diff plus that list. If the fixes were large (new functions, a changed
    design), also start a new reviewer on the whole diff.
 5. **Stop** when a round has no important findings. After 3 rounds, stop and
    report what's still open.
